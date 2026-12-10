@@ -1,0 +1,153 @@
+name: "TagProof PDF/UA Accessibility Gate"
+author: "BerylApps"
+description: "Offline veraPDF PDF/UA-1, PDF/UA-2 & WTPDF CI gate with optional TagProof remediation & W3C EARL 1.0."
+branding:
+  icon: "check-circle"
+  color: "green"
+
+inputs:
+  path:
+    description: "PDF file or directory to check or remediate"
+    required: true
+  mode:
+    description: "Execution mode: 'check' (default, offline veraPDF) or 'remediate' (requires api_url + api_key)"
+    required: false
+    default: "check"
+  standard:
+    description: "Target standard: ua1, ua2, wt1a, or both (ua1 + ua2)"
+    required: false
+    default: "ua1"
+  lang:
+    description: "BCP-47 document language tag for remediation (default: en-US)"
+    required: false
+    default: "en-US"
+  fail_on_cant_tell:
+    description: "Exit with code 2 when W3C ACT cantTell human sign-off waivers remain"
+    required: false
+    default: "false"
+  verapdf_install_url:
+    description: "Official veraPDF greenfield installer ZIP URL for offline check mode"
+    required: false
+    default: "https://software.verapdf.org/releases/verapdf-installer.zip"
+  api_url:
+    description: "Optional TagProof Headless API base URL (e.g. https://tagproof.berylapps.com)"
+    required: false
+    default: ""
+  api_key:
+    description: "Optional TagProof Bearer API key (required when api_url is set)"
+    required: false
+    default: ""
+  output_pdf:
+    description: "Output PDF path or directory (remediate mode)"
+    required: false
+    default: ""
+  earl_path:
+    description: "Optional path to save W3C EARL 1.0 JSON-LD conformance report"
+    required: false
+    default: "tagproof-conformance.earl.jsonld"
+  report_path:
+    description: "Path to write structured JSON CI report"
+    required: false
+    default: "tagproof-ci-report.json"
+
+outputs:
+  status:
+    description: "Overall gate status (COMPLIANT, NON_COMPLIANT, DRC_CLEAN_NEEDS_SIGNOFF, PARTIAL_FAILED)"
+    value: ${{ steps.run.outputs.status }}
+  exit_code:
+    description: "CI exit code (0=pass, 1=fail, 2=cantTell human sign-off required)"
+    value: ${{ steps.run.outputs.exit_code }}
+  failed_checks:
+    description: "Total failed ISO 14289 / veraPDF checks across scanned PDFs"
+    value: ${{ steps.run.outputs.failed_checks }}
+  passed_checks:
+    description: "Total passed ISO 14289 / veraPDF checks across scanned PDFs"
+    value: ${{ steps.run.outputs.passed_checks }}
+  report_path:
+    description: "Path to generated JSON CI report"
+    value: ${{ steps.run.outputs.report_path }}
+  earl_path:
+    description: "Path to generated W3C EARL 1.0 JSON-LD report (remediate mode)"
+    value: ${{ steps.run.outputs.earl_path }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: cache-verapdf
+      if: inputs.mode == 'check' && inputs.api_url == ''
+      uses: actions/cache@v4
+      with:
+        path: ~/.local/verapdf
+        key: ${{ runner.os }}-verapdf-greenfield-v1
+
+    - id: install-verapdf
+      if: inputs.mode == 'check' && inputs.api_url == '' && steps.cache-verapdf.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        INSTALL_DIR="$HOME/.local/verapdf"
+        mkdir -p "$INSTALL_DIR"
+        TMP_DIR="$(mktemp -d)"
+        trap 'rm -rf "$TMP_DIR"' EXIT
+        curl -fsSL "${{ inputs.verapdf_install_url }}" -o "$TMP_DIR/verapdf.zip"
+        unzip -q "$TMP_DIR/verapdf.zip" -d "$TMP_DIR/unpack"
+        cat > "$TMP_DIR/auto-install.xml" <<EOF
+        <AutomatedInstallation langpack="eng">
+          <com.izforge.izpack.panels.htmlhello.HTMLHelloPanel id="welcome"/>
+          <com.izforge.izpack.panels.target.TargetPanel id="install_dir">
+            <installpath>${INSTALL_DIR}</installpath>
+          </com.izforge.izpack.panels.target.TargetPanel>
+          <com.izforge.izpack.panels.packs.PacksPanel id="sdk_pack_select">
+            <pack index="0" name="veraPDF GUI" selected="false"/>
+            <pack index="1" name="veraPDF Batch CLI" selected="true"/>
+            <pack index="2" name="veraPDF Corpus and Validation model" selected="true"/>
+            <pack index="3" name="veraPDF Documentation" selected="false"/>
+            <pack index="4" name="veraPDF Sample Plugins" selected="false"/>
+          </com.izforge.izpack.panels.packs.PacksPanel>
+          <com.izforge.izpack.panels.install.InstallPanel id="install"/>
+          <com.izforge.izpack.panels.finish.FinishPanel id="finish"/>
+        </AutomatedInstallation>
+        EOF
+        JAR_PATH="$(find "$TMP_DIR/unpack" -type f \( -name 'verapdf-izpack-installer*.jar' -o -name 'verapdf-installer*.jar' \) | head -n 1)"
+        test -n "$JAR_PATH"
+        java -jar "$JAR_PATH" "$TMP_DIR/auto-install.xml"
+        "$INSTALL_DIR/verapdf" --version
+
+    - id: run
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_STANDARD: ${{ inputs.standard }}
+        INPUT_LANG: ${{ inputs.lang }}
+        INPUT_FAIL_CANT_TELL: ${{ inputs.fail_on_cant_tell }}
+        INPUT_API_URL: ${{ inputs.api_url }}
+        INPUT_API_KEY: ${{ inputs.api_key }}
+        INPUT_OUTPUT_PDF: ${{ inputs.output_pdf }}
+        INPUT_EARL_PATH: ${{ inputs.earl_path }}
+        INPUT_REPORT_PATH: ${{ inputs.report_path }}
+      run: |
+        set -euo pipefail
+        ARGS=(
+          --path "$INPUT_PATH"
+          --mode "$INPUT_MODE"
+          --standard "$INPUT_STANDARD"
+          --lang "$INPUT_LANG"
+          --report-out "$INPUT_REPORT_PATH"
+        )
+        if [ -x "$HOME/.local/verapdf/verapdf" ]; then
+          export VERAPDF_BIN="$HOME/.local/verapdf/verapdf"
+        fi
+        if [ "$INPUT_FAIL_CANT_TELL" = "true" ]; then
+          ARGS+=(--fail-on-cant-tell)
+        fi
+        if [ -n "$INPUT_API_URL" ]; then
+          ARGS+=(--api-url "$INPUT_API_URL" --api-key "$INPUT_API_KEY")
+        fi
+        if [ -n "$INPUT_OUTPUT_PDF" ]; then
+          ARGS+=(--output-pdf "$INPUT_OUTPUT_PDF")
+        fi
+        if [ -n "$INPUT_EARL_PATH" ]; then
+          ARGS+=(--earl-path "$INPUT_EARL_PATH")
+        fi
+        python3 "${{ github.action_path }}/scripts/run_gate.py" "${ARGS[@]}"
