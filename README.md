@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Check PDFs against ISO 14289-1 (PDF/UA-1)
-        uses: berylapps/tagproof-pdf-ua-action@v1
+        uses: berylapps/tagproof-pdf-ua-action@v1.0.0
         with:
           path: docs/public-pdfs/
           standard: ua1 # ua1 | ua2 | wt1a | both
@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Remediate & verify PDF via TagProof API
-        uses: berylapps/tagproof-pdf-ua-action@v1
+        uses: berylapps/tagproof-pdf-ua-action@v1.0.0
         with:
           path: docs/report.pdf
           mode: remediate
