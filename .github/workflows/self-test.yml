@@ -1,0 +1,31 @@
+name: Action Self-Test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  offline-verapdf-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run offline veraPDF gate on broken sample PDF (expect non-zero exit)
+        id: gate
+        continue-on-error: true
+        uses: ./
+        with:
+          path: samples/sample_broken.pdf
+          mode: check
+          standard: ua1
+          report_path: self-test-report.json
+
+      - name: Assert expected failure detection
+        shell: bash
+        run: |
+          echo "status=${{ steps.gate.outputs.status }}"
+          echo "exit_code=${{ steps.gate.outputs.exit_code }}"
+          echo "failed_checks=${{ steps.gate.outputs.failed_checks }}"
+          test "${{ steps.gate.outputs.exit_code }}" = "1"
+          test "${{ steps.gate.outputs.failed_checks }}" -gt 0
+          test -f self-test-report.json
